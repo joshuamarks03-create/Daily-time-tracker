@@ -3,7 +3,10 @@ import Head from 'next/head';
 
 const BODY_HTML = `
 <div class="wrap">
+<div class="nav-row">
 <h1>Time Tracker</h1>
+<a href="/pylontech" class="nav-link">Pylontech Tracker &rarr;</a>
+</div>
 <div class="sub">Log what you did each day. Export any month for invoicing.</div>
 <div id="loading-banner" style="background:#fff3cd;border:1px solid #ffe69c;color:#7a5c00;padding:10px 14px;border-radius:8px;font-size:13.5px;margin-bottom:16px;">
 Loading your saved data — please wait before adding or editing entries...
@@ -52,6 +55,85 @@ Loading your saved data — please wait before adding or editing entries...
 <input type="number" id="f-vat-rate" step="0.5" min="0" value="18">
 </div>
 </div>
+
+<div class="field" id="pylontech-toggle-row" style="display:none;">
+<div style="display:flex;align-items:center;gap:6px;">
+<input type="checkbox" id="f-pylontech" style="width:auto;">
+<label style="margin:0;">Also log as Pylontech visit</label>
+</div>
+</div>
+<div id="pylontech-fields" style="display:none;">
+<div class="row">
+<div class="field">
+<label>SN Faulty Product</label>
+<input type="text" id="py-sn-faulty" placeholder="from GESS">
+</div>
+<div class="field">
+<label>Product Model</label>
+<select id="py-product-model">
+<option value="L260">L260</option>
+<option value="A200">A200</option>
+<option value="TBC">TBC</option>
+</select>
+</div>
+</div>
+<div class="field">
+<label>Description of the error + error cause</label>
+<textarea id="py-error-desc" placeholder="e.g. New installation - no fault"></textarea>
+</div>
+<div class="row">
+<div class="field">
+<label>Functional test</label>
+<input type="text" id="py-functional-test" placeholder="TBC">
+</div>
+<div class="field">
+<label>PY-Warranty</label>
+<select id="py-warranty">
+<option value="Yes">Yes</option>
+<option value="No">No</option>
+<option value="TBC">TBC</option>
+</select>
+</div>
+</div>
+<div class="row">
+<div class="field">
+<label>Maintenance Method</label>
+<input type="text" id="py-maint-method" placeholder="e.g. On-site visit">
+</div>
+<div class="field">
+<label>Visit type</label>
+<input type="text" id="py-visit-type" placeholder="Site visit">
+</div>
+</div>
+<div class="row">
+<div class="field">
+<label>SN New Product</label>
+<input type="text" id="py-sn-new" placeholder="-">
+</div>
+<div class="field">
+<label>RMA</label>
+<input type="text" id="py-rma" placeholder="-">
+</div>
+</div>
+<div class="field">
+<label>Station (GESS)</label>
+<input type="text" id="py-station" placeholder="e.g. Herut-Geek (Netanya)">
+</div>
+<div class="field">
+<label>System installed (GESS)</label>
+<input type="text" id="py-system-installed" placeholder="e.g. 250 kW / 522 kWh, 2 units">
+</div>
+<div class="row">
+<div class="field">
+<label>GESS commissioning date</label>
+<input type="date" id="py-commissioning-date">
+</div>
+<div class="field">
+<label>Unit IDs in GESS</label>
+<input type="text" id="py-unit-ids" placeholder="grid connection points">
+</div>
+</div>
+</div>
 <button class="btn-primary" id="add-btn">Add entry</button>
 <button class="btn-secondary" id="cancel-edit-btn" style="display:none;margin-left:8px;">Cancel edit</button>
 <div class="status" id="status"></div>
@@ -89,8 +171,10 @@ export default function Home() {
 useEffect(() => {
   // ---- App state ----
           let entries = [];
+  let pylontechVisits = [];
   let dataLoaded = false;
   let editingId = null;
+  let linkedPylontechId = null;
   let currentMonth = new Date();
   currentMonth.setDate(1);
 
@@ -153,12 +237,46 @@ useEffect(() => {
     const res = await fetch(`/api/entries/${id}`, { method: 'DELETE' });
     if (!res.ok && res.status !== 204) throw new Error('Failed to delete entry');
   }
+  // ---- Pylontech-linked API calls ----
+          async function apiPylontechList() {
+            const res = await fetch('/api/pylontech');
+            if (!res.ok) throw new Error('Failed to load pylontech visits');
+            return res.json();
+          }
+  async function apiPylontechCreate(payload) {
+    const res = await fetch('/api/pylontech', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('Failed to create pylontech visit');
+    return res.json();
+  }
+  async function apiPylontechUpdate(id, payload) {
+    const res = await fetch(`/api/pylontech/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('Failed to update pylontech visit');
+    return res.json();
+  }
+  async function apiPylontechDelete(id) {
+    const res = await fetch(`/api/pylontech/${id}`, { method: 'DELETE' });
+    if (!res.ok && res.status !== 404) throw new Error('Failed to delete pylontech visit');
+  }
 
           async function loadEntries() {
             try {
-              entries = await apiGetAll();
+              const [entriesRes, pylontechRes] = await Promise.all([
+                apiGetAll(),
+                apiPylontechList().catch(() => []),
+                ]);
+              entries = entriesRes;
+              pylontechVisits = pylontechRes;
             } catch (e) {
               entries = [];
+              pylontechVisits = [];
               setStatus('Could not load from database — check connection', true);
             }
             dataLoaded = true;
@@ -166,6 +284,25 @@ useEffect(() => {
             const banner = $('loading-banner');
             if (banner) banner.style.display = 'none';
             render();
+          }
+
+          function resetPylontechFields() {
+            linkedPylontechId = null;
+            $('f-pylontech').checked = false;
+            $('pylontech-fields').style.display = 'none';
+            $('py-sn-faulty').value = '';
+            $('py-product-model').value = 'L260';
+            $('py-error-desc').value = '';
+            $('py-functional-test').value = '';
+            $('py-warranty').value = 'Yes';
+            $('py-maint-method').value = '';
+            $('py-visit-type').value = 'Site visit';
+            $('py-sn-new').value = '';
+            $('py-rma').value = '';
+            $('py-station').value = '';
+            $('py-system-installed').value = '';
+            $('py-commissioning-date').value = '';
+            $('py-unit-ids').value = '';
           }
 
           function resetForm() {
@@ -182,6 +319,8 @@ useEffect(() => {
             $('f-vat-rate').value = '18';
             $('hours-field').style.display = '';
             $('rate-field').style.display = 'none';
+            $('pylontech-toggle-row').style.display = 'none';
+            resetPylontechFields();
           }
 
           $('f-date').value = todayStr();
@@ -190,80 +329,153 @@ useEffect(() => {
             const type = e.target.value;
             $('hours-field').style.display = (type === 'remote') ? '' : 'none';
             $('rate-field').style.display = (type === 'custom') ? '' : 'none';
+            $('pylontech-toggle-row').style.display = (type === 'site') ? '' : 'none';
+            if (type !== 'site') resetPylontechFields();
           });
 
-          $('add-btn').addEventListener('click', async () => {
-            if (!dataLoaded) { setStatus('Still loading your data — one second...', true); return; }
-            const date = $('f-date').value;
-            const client = $('f-client').value.trim();
-            const type = $('f-type').value;
-            const hours = parseFloat($('f-hours').value) || 0;
-            const rate = parseFloat($('f-rate').value) || 0;
-            const desc = $('f-desc').value.trim();
-            const vatApplies = $('f-vat').checked;
-            const vatRate = parseFloat($('f-vat-rate').value) || 0;
-
-                                        if (!date || !desc) { setStatus('Add a date and description', true); return; }
-
-                                        const amount = computeAmount(type, hours, rate);
-            const vatAmount = vatApplies ? Math.round(amount * vatRate) / 100 : 0;
-            const payload = {
-              date, client, type,
-              hours: type === 'remote' ? hours : null,
-              amount, vatApplies, vatRate, vatAmount,
-              total: amount + vatAmount,
-              desc,
-            };
-
-                                        try {
-                                          if (editingId) {
-                                            const updated = await apiUpdate(editingId, payload);
-                                            const idx = entries.findIndex(e => String(e.id) === String(editingId));
-                                            if (idx !== -1) entries[idx] = updated;
-                                            setStatus('Entry updated ✓');
-                                            resetForm();
-                                          } else {
-                                            const created = await apiCreate(payload);
-                                            entries.push(created);
-                                            $('f-desc').value = '';
-                                            setStatus('Entry added ✓');
-                                          }
-                                        } catch (e) {
-                                          setStatus('Save failed — check your connection', true);
-                                          return;
-                                        }
-
-                                        const entryMonth = date.slice(0,7);
-            if (entryMonth !== fmtMonthKey(currentMonth)) {
-              currentMonth = new Date(date + '-01T00:00:00');
-              currentMonth.setDate(1);
-            }
-            render();
+          $('f-pylontech').addEventListener('change', (e) => {
+            $('pylontech-fields').style.display = e.target.checked ? '' : 'none';
           });
+  $('add-btn').addEventListener('click', async () => {
+    if (!dataLoaded) { setStatus('Still loading your data — one second...', true); return; }
+    const date = $('f-date').value;
+    const client = $('f-client').value.trim();
+    const type = $('f-type').value;
+    const hours = parseFloat($('f-hours').value) || 0;
+    const rate = parseFloat($('f-rate').value) || 0;
+    const desc = $('f-desc').value.trim();
+    const vatApplies = $('f-vat').checked;
+    const vatRate = parseFloat($('f-vat-rate').value) || 0;
+
+                                if (!date || !desc) { setStatus('Add a date and description', true); return; }
+
+                                const amount = computeAmount(type, hours, rate);
+    const vatAmount = vatApplies ? Math.round(amount * vatRate) / 100 : 0;
+    const payload = {
+      date, client, type,
+      hours: type === 'remote' ? hours : null,
+      amount, vatApplies, vatRate, vatAmount,
+      total: amount + vatAmount,
+      desc,
+    };
+
+                                let savedEntry;
+    try {
+      if (editingId) {
+        savedEntry = await apiUpdate(editingId, payload);
+        const idx = entries.findIndex(e => String(e.id) === String(editingId));
+        if (idx !== -1) entries[idx] = savedEntry;
+      } else {
+        savedEntry = await apiCreate(payload);
+        entries.push(savedEntry);
+      }
+    } catch (e) {
+      setStatus('Save failed — check your connection', true);
+      return;
+    }
+
+                                // ---- Sync the linked Pylontech record, if applicable ----
+                                const wantsPylontech = type === 'site' && $('f-pylontech').checked;
+    try {
+      if (wantsPylontech) {
+        const pyPayload = {
+          sourceEntryId: savedEntry.id,
+          date,
+          client,
+          snFaultyProduct: $('py-sn-faulty').value.trim(),
+          productModel: $('py-product-model').value,
+          errorDescription: $('py-error-desc').value.trim(),
+          repairDescription: desc,
+          functionalTest: $('py-functional-test').value.trim() || 'TBC',
+          pyWarranty: $('py-warranty').value,
+          maintenanceMethod: $('py-maint-method').value.trim(),
+          visitType: $('py-visit-type').value.trim() || 'Site visit',
+          snNewProduct: $('py-sn-new').value.trim() || '-',
+          rma: $('py-rma').value.trim() || '-',
+          stationGess: $('py-station').value.trim(),
+          systemInstalledGess: $('py-system-installed').value.trim(),
+          gessCommissioningDate: $('py-commissioning-date').value,
+          unitIdsGess: $('py-unit-ids').value.trim(),
+        };
+        if (linkedPylontechId) {
+          const updatedVisit = await apiPylontechUpdate(linkedPylontechId, pyPayload);
+          const vIdx = pylontechVisits.findIndex(v => String(v.id) === String(linkedPylontechId));
+          if (vIdx !== -1) pylontechVisits[vIdx] = updatedVisit;
+        } else {
+          const createdVisit = await apiPylontechCreate(pyPayload);
+          pylontechVisits.push(createdVisit);
+        }
+      } else if (linkedPylontechId) {
+        // Checkbox was unchecked on an entry that had a linked visit — remove the link.
+      await apiPylontechDelete(linkedPylontechId);
+        pylontechVisits = pylontechVisits.filter(v => String(v.id) !== String(linkedPylontechId));
+      }
+    } catch (e) {
+      setStatus('Entry saved, but the Pylontech record failed to sync', true);
+    }
+
+                                if (editingId) {
+                                  setStatus('Entry updated ✓');
+                                  resetForm();
+                                } else {
+                                  $('f-desc').value = '';
+                                  resetPylontechFields();
+                                  setStatus('Entry added ✓');
+                                }
+
+                                const entryMonth = date.slice(0,7);
+    if (entryMonth !== fmtMonthKey(currentMonth)) {
+      currentMonth = new Date(date + '-01T00:00:00');
+      currentMonth.setDate(1);
+    }
+    render();
+  });
 
           $('cancel-edit-btn').addEventListener('click', () => {
             resetForm();
             setStatus('Edit cancelled');
           });
+  window.editEntry = function(id) {
+    const e = entries.find(x => String(x.id) === String(id));
+    if (!e) return;
+    editingId = id;
+    $('f-date').value = e.date;
+    $('f-client').value = e.client || '';
+    $('f-type').value = e.type;
+    $('f-hours').value = e.hours || 1;
+    $('f-rate').value = e.type === 'custom' ? e.amount : '';
+    $('f-desc').value = e.desc;
+    $('f-vat').checked = !!e.vatApplies;
+    $('f-vat-rate').value = e.vatRate ?? 18;
+    $('hours-field').style.display = (e.type === 'remote') ? '' : 'none';
+    $('rate-field').style.display = (e.type === 'custom') ? '' : 'none';
+    $('pylontech-toggle-row').style.display = (e.type === 'site') ? '' : 'none';
 
-          window.editEntry = function(id) {
-            const e = entries.find(x => String(x.id) === String(id));
-            if (!e) return;
-            editingId = id;
-            $('f-date').value = e.date;
-            $('f-client').value = e.client || '';
-            $('f-type').value = e.type;
-            $('f-hours').value = e.hours || 1;
-            $('f-rate').value = e.type === 'custom' ? e.amount : '';
-            $('f-desc').value = e.desc;
-            $('f-vat').checked = !!e.vatApplies;
-            $('f-vat-rate').value = e.vatRate ?? 18;
-            $('hours-field').style.display = (e.type === 'remote') ? '' : 'none';
-            $('rate-field').style.display = (e.type === 'custom') ? '' : 'none';
-            $('add-btn').textContent = 'Save changes';
-            $('cancel-edit-btn').style.display = '';
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          };
+    resetPylontechFields();
+    const linkedVisit = pylontechVisits.find(v => String(v.sourceEntryId) === String(e.id));
+    if (linkedVisit && e.type === 'site') {
+      linkedPylontechId = linkedVisit.id;
+      $('f-pylontech').checked = true;
+      $('pylontech-fields').style.display = '';
+      $('py-sn-faulty').value = linkedVisit.snFaultyProduct || '';
+      $('py-product-model').value = linkedVisit.productModel || 'L260';
+      $('py-error-desc').value = linkedVisit.errorDescription || '';
+      $('py-functional-test').value = linkedVisit.functionalTest || '';
+      $('py-warranty').value = linkedVisit.pyWarranty || 'Yes';
+      $('py-maint-method').value = linkedVisit.maintenanceMethod || '';
+      $('py-visit-type').value = linkedVisit.visitType || 'Site visit';
+      $('py-sn-new').value = linkedVisit.snNewProduct || '';
+      $('py-rma').value = linkedVisit.rma || '';
+      $('py-station').value = linkedVisit.stationGess || '';
+      $('py-system-installed').value = linkedVisit.systemInstalledGess || '';
+      $('py-commissioning-date').value = linkedVisit.gessCommissioningDate || '';
+      $('py-unit-ids').value = linkedVisit.unitIdsGess || '';
+    }
+
+    $('add-btn').textContent = 'Save changes';
+    $('cancel-edit-btn').style.display = '';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
           window.deleteEntry = async function(id) {
             try {
@@ -317,8 +529,7 @@ useEffect(() => {
   <div class="stat"><div class="num">₪${totalVat.toLocaleString()}</div><div class="lbl">VAT</div></div>
   <div class="stat"><div class="num">₪${totalWithVat.toLocaleString()}</div><div class="lbl">Total incl. VAT</div></div>
   `;
-
-  const list = $('entries-list');
+            const list = $('entries-list');
             if (monthEntries.length === 0) {
               list.innerHTML = '<div class="empty">No entries for this month yet.</div>';
               return;
@@ -420,8 +631,7 @@ useEffect(() => {
               setStatus('Export failed', true);
             }
           });
-
-          loadEntries();
+  loadEntries();
 
           // Cleanup on unmount (React StrictMode/dev double-invoke safety)
           return () => {
@@ -446,7 +656,10 @@ return (
   background: var(--bg); color: var(--ink); padding: 24px 16px 60px;
   }
   .wrap { max-width: 720px; margin: 0 auto; }
-  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  .nav-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; flex-wrap: wrap; }
+  .nav-link { color: var(--accent); font-size: 13.5px; font-weight: 600; text-decoration: none; }
+  .nav-link:hover { text-decoration: underline; }
   .sub { color: var(--muted); font-size: 14px; margin-bottom: 20px; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 18px; }
   label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
