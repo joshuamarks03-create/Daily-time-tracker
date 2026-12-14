@@ -46,7 +46,8 @@ const BODY_HTML = `
 </div>
 <div class="field">
 <label>SN Faulty Product <span class="hint">(one cabinet SN per site, from GESS)</span></label>
-<input id="p-sn-faulty" type="text" placeholder="e.g. PYOPA7202601260006" />
+<input id="p-sn-faulty" type="text" list="p-sn-list" placeholder="e.g. PYOPA7202601260006" />
+<datalist id="p-sn-list"></datalist>
 </div>
 <div class="field">
 <label>Product Model</label>
@@ -91,7 +92,8 @@ const BODY_HTML = `
 </div>
 <div class="field">
 <label>Station (GESS)</label>
-<input id="p-station" type="text" placeholder="e.g. Herut-Geek (Netanya)" />
+<input id="p-station" type="text" list="p-station-list" placeholder="e.g. Herut-Geek (Netanya)" />
+<datalist id="p-station-list"></datalist>
 </div>
 <div class="field">
 <label>System installed (GESS)</label>
@@ -166,6 +168,7 @@ const BODY_HTML = `
 </div>
 </div>
 `;
+
 export default function Pylontech() {
   const mountRef = useRef(null);
 
@@ -174,6 +177,7 @@ useEffect(() => {
 
           let visits = [];
   let allEntries = [];
+  let siteList = [];
   let editingId = null;
   let linkingEntryId = null;
   let dataLoaded = false;
@@ -225,6 +229,25 @@ useEffect(() => {
     const res = await fetch('/api/entries');
     if (!res.ok) throw new Error('Failed to load time tracker entries');
     return res.json();
+  }
+  async function apiSiteList() {
+    const res = await fetch('/api/sitelist');
+    if (!res.ok) return [];
+    return res.json();
+  }
+  function populateStationList() {
+    const el = $('p-station-list');
+    if (!el) return;
+    const locations = [...new Set(siteList.map((s) => s.location).filter(Boolean))].sort();
+    el.innerHTML = locations.map((l) => `<option value="${esc(l)}"></option>`).join('');
+  }
+  function updateSnOptions() {
+    const el = $('p-sn-list');
+    if (!el) return;
+    const station = ($('p-station').value || '').trim().toLowerCase();
+    const matches = station ? siteList.filter((s) => s.location.toLowerCase().includes(station)) : siteList;
+    const sns = [...new Set(matches.map((s) => s.cabinetSN).filter(Boolean))];
+    el.innerHTML = sns.map((sn) => `<option value="${esc(sn)}"></option>`).join('');
   }
   async function apiCreate(payload) {
     const res = await fetch('/api/pylontech', {
@@ -323,6 +346,7 @@ useEffect(() => {
             $('p-visit-type').value = 'Site visit';
             $('p-add-btn').textContent = 'Add visit';
             $('p-cancel-edit-btn').style.display = 'none';
+            updateSnOptions();
           }
 
           window.editPylontechVisit = function (id) {
@@ -350,7 +374,7 @@ useEffect(() => {
             setLinkingBanner(e);
             $('p-add-btn').textContent = 'Add visit';
             window.scrollTo({ top: 0, behavior: 'smooth' });
-          };
+              };
 
           window.deletePylontechVisit = async function (id) {
             try {
@@ -551,6 +575,7 @@ useEffect(() => {
   $('p-next-month').addEventListener('click', () => { currentMonth.setMonth(currentMonth.getMonth() + 1); render(); });
 
           $('p-search').addEventListener('input', render);
+  $('p-station').addEventListener('input', updateSnOptions);
 
           $('p-add-btn').addEventListener('click', async () => {
             if (!dataLoaded) return;
@@ -589,18 +614,22 @@ useEffect(() => {
     $('loading-banner').style.display = '';
     $('p-add-btn').disabled = true;
     try {
-      const [v, e] = await Promise.all([apiList(), apiEntriesList().catch(() => [])]);
+      const [v, e, sl] = await Promise.all([apiList(), apiEntriesList().catch(() => []), apiSiteList().catch(() => [])]);
       visits = v;
       allEntries = e;
+      siteList = sl;
     } catch (e) {
       setStatus('Could not load saved visits — check your connection', true);
       visits = [];
       allEntries = [];
+      siteList = [];
     }
     dataLoaded = true;
     $('loading-banner').style.display = 'none';
     $('p-add-btn').disabled = false;
     resetForm();
+    populateStationList();
+    updateSnOptions();
     render();
   })();
 
