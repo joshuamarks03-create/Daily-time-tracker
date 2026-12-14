@@ -23,12 +23,14 @@ export default async function handler(req, res) {
     const header = rows[0] || [];
     const idx = (name) => header.findIndex((h) => String(h || '').trim().toLowerCase() === name);
     const iLocation = idx('location');
+    const iCabinetNum = idx('cabinet #');
     const iCabinetSN = idx('cabinet sn');
     const iProduct = idx('product');
     const iCustomer = idx('customer');
     const list = rows.slice(1)
     .map((r) => ({
       location: (r[iLocation] || '').trim(),
+      cabinetNum: (r[iCabinetNum] || '').trim(),
       cabinetSN: (r[iCabinetSN] || '').trim(),
       product: (r[iProduct] || '').trim(),
       customer: (r[iCustomer] || '').trim(),
