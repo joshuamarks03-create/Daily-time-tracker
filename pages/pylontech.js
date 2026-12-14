@@ -8,6 +8,10 @@ const BODY_HTML = `
 <div class="nav-title">Pylontech Site Visit Tracker</div>
 </div>
 <div class="sub">Log Pylontech service-report details per site visit. Export anytime in the exact report format.</div>
+<div class="sync-row">
+<button id="p-sync-btn" class="btn-secondary">Sync site list from Google Sheet</button>
+<span id="p-sync-status" class="sync-status"></span>
+</div>
 <div id="loading-banner" class="loading-banner" style="display:none;">Loading saved visits...</div>
 
 <div class="card" id="pending-card" style="display:none;">
@@ -42,7 +46,8 @@ const BODY_HTML = `
 </div>
 <div class="field">
 <label>Client</label>
-<input id="p-client" type="text" placeholder="e.g. Pylon" />
+<input id="p-client" type="text" list="p-client-list" placeholder="e.g. Pylon" />
+<datalist id="p-client-list"></datalist>
 </div>
 <div class="field">
 <label>SN Faulty Product <span class="hint">(one cabinet SN per site, from GESS)</span></label>
@@ -170,7 +175,6 @@ const BODY_HTML = `
 </div>
 </div>
 `;
-
 export default function Pylontech() {
   const mountRef = useRef(null);
 
@@ -232,10 +236,34 @@ useEffect(() => {
     if (!res.ok) throw new Error('Failed to load time tracker entries');
     return res.json();
   }
-  async function apiSiteList() {
-    const res = await fetch('/api/sitelist');
-    if (!res.ok) return [];
+  async function apiSiteList(refresh) {
+    const res = await fetch(refresh ? '/api/sitelist?refresh=1' : '/api/sitelist');
+    if (!res.ok) throw new Error('Failed to load site list');
     return res.json();
+  }
+  function setSyncStatus(msg, isError) {
+    const el = $('p-sync-status');
+    if (!el) return;
+    el.textContent = msg;
+    el.style.color = isError ? '#c0392b' : 'var(--muted)';
+  }
+  function fmtSynced() {
+    return 'Synced ' + new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  }
+  async function syncSiteList() {
+    const btn = $('p-sync-btn');
+    btn.disabled = true;
+    setSyncStatus('Syncing...');
+    try {
+      siteList = await apiSiteList(true);
+      populateStationList();
+      populateClientList();
+      updateSnOptions();
+      setSyncStatus(fmtSynced() + ' · ' + siteList.length + ' cabinets');
+    } catch (e) {
+      setSyncStatus('Sync failed — site list unchanged', true);
+    }
+    btn.disabled = false;
   }
   function populateStationList() {
     const el = $('p-station-list');
@@ -243,34 +271,71 @@ useEffect(() => {
     const locations = [...new Set(siteList.map((s) => s.location).filter(Boolean))].sort();
     el.innerHTML = locations.map((l) => `<option value="${esc(l)}"></option>`).join('');
   }
+  function populateClientList() {
+    const el = $('p-client-list');
+    if (!el) return;
+    const customers = [...new Set(siteList.map((s) => s.customer).filter(Boolean))].sort();
+    el.innerHTML = customers.map((c) => `<option value="${esc(c)}"></option>`).join('');
+  }
   function updateSnOptions() {
     const el = $('p-sn-list');
     if (!el) return;
     const station = ($('p-station').value || '').trim().toLowerCase();
     const matches = station ? siteList.filter((s) => s.location.toLowerCase().includes(station)) : siteList;
     const seen = new Map();
-    matches.forEach((s) => { if (s.cabinetSN && !seen.has(s.cabinetSN)) seen.set(s.cabinetSN, s); });
+    matches.forEach((s) => { if (/^[A-Za-z0-9]{8,}$/.test(s.cabinetSN) && !seen.has(s.cabinetSN)) seen.set(s.cabinetSN, s); });
     el.innerHTML = [...seen.values()].map((s) => {
       const label = [s.cabinetNum ? `Cabinet ${s.cabinetNum}` : null, s.product || null].filter(Boolean).join(' · ');
       return `<option value="${esc(s.cabinetSN)}" label="${esc(label)}"></option>`;
     }).join('');
+  }
+  const SPECS = { L260: { kw: 125, kwh: 261 }, L520: { kw: 125, kwh: 522 }, A200: { kw: 100, kwh: 204 } };
+  function fmtSystem(rows) {
+    const counts = {};
+    let kw = 0;
+    let kwh = 0;
+    let kwKnown = true;
+    rows.forEach((s) => {
+      if (s.product) counts[s.product] = (counts[s.product] || 0) + 1;
+      const sp = SPECS[s.product];
+      kwh += sp ? sp.kwh : (s.kwh || 0);
+      if (sp) kw += sp.kw; else kwKnown = false;
+    });
+    const size = [kwKnown && kw ? `${kw} kW` : '', kwh ? `${kwh} kWh` : ''].filter(Boolean).join(' / ');
+    const models = Object.keys(counts).length > 1 ? ' (' + Object.entries(counts).map(([p, n]) => `${n} x ${p}`).join(' + ') + ')' : '';
+    return (size ? size + ', ' : '') + `${rows.length} unit${rows.length === 1 ? '' : 's'}` + models;
+  }
+  function applySite(location, row) {
+    const rows = siteList.filter((s) => s.location === location);
+    if (!rows.length) return;
+    const first = row || rows[0];
+    if (!$('p-client').readOnly) {
+      const customers = [...new Set(rows.map((s) => s.customer).filter(Boolean))];
+      if (row && row.customer) $('p-client').value = row.customer;
+      else if (customers.length === 1) $('p-client').value = customers[0];
+    }
+    const knownProducts = ['L260', 'L520', 'A200', 'A1000', 'TBC', 'Other'];
+    $('p-product-model').value = knownProducts.includes(first.product) ? first.product : 'Other';
+    $('p-system-installed').value = fmtSystem(rows);
+    const dates = rows.map((s) => s.commissionedDate).filter(Boolean).sort();
+    const date = (row && row.commissionedDate) || dates[0];
+    if (date) $('p-commissioning-date').value = date;
   }
   function autofillFromSn() {
     const snVal = ($('p-sn-faulty').value || '').trim();
     if (!snVal) return;
     const match = siteList.find((s) => s.cabinetSN === snVal);
     if (!match) return;
-    if (match.location && $('p-station').value.trim().toLowerCase() !== match.location.toLowerCase()) {
-      $('p-station').value = match.location;
-    }
-    if (!$('p-client').readOnly && match.customer) $('p-client').value = match.customer;
-    const knownProducts = ['L260', 'L520', 'A200', 'A1000', 'TBC', 'Other'];
-    $('p-product-model').value = knownProducts.includes(match.product) ? match.product : 'Other';
-    const siblings = siteList.filter((s) => s.location === match.location);
-    const counts = {};
-    siblings.forEach((s) => { if (s.product) counts[s.product] = (counts[s.product] || 0) + 1; });
-    $('p-system-installed').value = Object.entries(counts).map(([p, n]) => `${n} x ${p}`).join(', ');
+    $('p-station').value = match.location;
+    applySite(match.location, match);
     updateSnOptions();
+  }
+  function onStationInput() {
+    updateSnOptions();
+    if (editingId) return;
+    const v = ($('p-station').value || '').trim().toLowerCase();
+    const hit = v && siteList.find((s) => s.location.toLowerCase() === v);
+    if (hit) applySite(hit.location, null);
   }
   async function apiCreate(payload) {
     const res = await fetch('/api/pylontech', {
@@ -598,8 +663,9 @@ useEffect(() => {
           $('p-prev-month').addEventListener('click', () => { currentMonth.setMonth(currentMonth.getMonth() - 1); render(); });
   $('p-next-month').addEventListener('click', () => { currentMonth.setMonth(currentMonth.getMonth() + 1); render(); });
 
-          $('p-search').addEventListener('input', render);
-  $('p-station').addEventListener('input', updateSnOptions);
+          $('p-sync-btn').addEventListener('click', syncSiteList);
+  $('p-search').addEventListener('input', render);
+  $('p-station').addEventListener('input', onStationInput);
   $('p-sn-faulty').addEventListener('input', autofillFromSn);
 
           $('p-add-btn').addEventListener('click', async () => {
@@ -639,10 +705,11 @@ useEffect(() => {
     $('loading-banner').style.display = '';
     $('p-add-btn').disabled = true;
     try {
-      const [v, e, sl] = await Promise.all([apiList(), apiEntriesList().catch(() => []), apiSiteList().catch(() => [])]);
+      const [v, e, sl] = await Promise.all([apiList(), apiEntriesList().catch(() => []), apiSiteList().catch(() => null)]);
       visits = v;
       allEntries = e;
-      siteList = sl;
+      siteList = sl || [];
+      setSyncStatus(sl ? fmtSynced() + ' · ' + sl.length + ' cabinets' : 'Site list not loaded — try Sync', !sl);
     } catch (e) {
       setStatus('Could not load saved visits — check your connection', true);
       visits = [];
@@ -654,6 +721,7 @@ useEffect(() => {
     $('p-add-btn').disabled = false;
     resetForm();
     populateStationList();
+    populateClientList();
     updateSnOptions();
     render();
   })();
@@ -693,6 +761,8 @@ return (
   .loading-banner { background: #fff3cd; border: 1px solid #ffe69c; color: #7a5c00; padding: 8px 12px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; }
   .linking-banner { background: #e7f2ec; border: 1px solid #cfe6da; color: #1d4a33; padding: 8px 12px; border-radius: 8px; margin-top: 12px; font-size: 12.5px; }
   .dismissed-row { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+  .sync-row { display: flex; align-items: center; gap: 12px; margin: -8px 0 16px; flex-wrap: wrap; }
+  .sync-status { font-size: 12.5px; color: var(--muted); }
   .card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 18px; }
   .grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 16px; }
   .field { display: flex; flex-direction: column; gap: 4px; }
