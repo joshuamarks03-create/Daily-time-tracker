@@ -1,0 +1,491 @@
+import { useEffect, useRef } from 'react';
+import Head from 'next/head';
+
+const BODY_HTML = `
+<div class="wrap">
+<div class="nav-row">
+<a href="/" class="nav-link">&larr; Time Tracker</a>
+<div class="nav-title">Pylontech Site Visit Tracker</div>
+</div>
+<div class="sub">Log Pylontech service-report details per site visit. Export anytime in the exact report format.</div>
+<div id="loading-banner" class="loading-banner" style="display:none;">Loading saved visits...</div>
+
+<div class="card">
+<div class="grid2">
+<div class="field">
+<label>Date</label>
+<input id="p-date" type="date" />
+</div>
+<div class="field">
+<label>Client</label>
+<input id="p-client" type="text" placeholder="e.g. Pylon" />
+</div>
+<div class="field">
+<label>SN Faulty Product <span class="hint">(one cabinet SN per site, from GESS)</span></label>
+<input id="p-sn-faulty" type="text" placeholder="e.g. PYOPA7202601260006" />
+</div>
+<div class="field">
+<label>Product Model</label>
+<select id="p-product-model">
+<option value="L260">L260</option>
+<option value="A200">A200</option>
+<option value="TBC">TBC</option>
+<option value="Other">Other</option>
+</select>
+</div>
+<div class="field wide">
+<label>Description of the error + error cause</label>
+<textarea id="p-error-desc" rows="2" placeholder="e.g. New installation - no fault"></textarea>
+</div>
+<div class="field wide">
+<label>Description of repair process</label>
+<textarea id="p-repair-desc" rows="2" placeholder="e.g. Site commissioning Herut"></textarea>
+</div>
+<div class="field">
+<label>Functional test</label>
+<input id="p-functional-test" type="text" placeholder="TBC" />
+</div>
+<div class="field">
+<label>PY-Warranty</label>
+<select id="p-warranty">
+<option value="Yes">Yes</option>
+<option value="No">No</option>
+<option value="TBC">TBC</option>
+</select>
+</div>
+<div class="field">
+<label>Maintenance Method</label>
+<input id="p-maint-method" type="text" placeholder="e.g. On-site visit" />
+</div>
+<div class="field">
+<label>SN New Product</label>
+<input id="p-sn-new" type="text" placeholder="-" />
+</div>
+<div class="field">
+<label>RMA</label>
+<input id="p-rma" type="text" placeholder="-" />
+</div>
+<div class="field">
+<label>Station (GESS)</label>
+<input id="p-station" type="text" placeholder="e.g. Herut-Geek (Netanya)" />
+</div>
+<div class="field">
+<label>System installed (GESS)</label>
+<input id="p-system-installed" type="text" placeholder="e.g. 250 kW / 522 kWh, 2 units" />
+</div>
+<div class="field">
+<label>GESS commissioning date</label>
+<input id="p-commissioning-date" type="date" />
+</div>
+<div class="field wide">
+<label>Unit IDs in GESS <span class="hint">(grid connection points)</span></label>
+<input id="p-unit-ids" type="text" placeholder="e.g. PYOPA7202601260006; PYOPA7202601260001" />
+</div>
+<div class="field">
+<label>Visit type</label>
+<input id="p-visit-type" type="text" placeholder="Site visit" />
+</div>
+</div>
+<div class="top-actions">
+<button id="p-add-btn" class="btn-primary" disabled>Add visit</button>
+<button id="p-cancel-edit-btn" class="btn-secondary" style="display:none;">Cancel edit</button>
+</div>
+<div id="p-status" class="status"></div>
+</div>
+<div class="card">
+<div class="list-head">
+<div class="summary">
+<div class="stat"><div class="num" id="p-stat-count">0</div><div class="lbl">Visits</div></div>
+<div class="stat"><div class="num" id="p-stat-clients">0</div><div class="lbl">Clients</div></div>
+<div class="stat"><div class="num" id="p-stat-stations">0</div><div class="lbl">Stations</div></div>
+</div>
+<input id="p-search" type="text" placeholder="Filter by client, station, SN..." class="search-box" />
+</div>
+<div class="table-scroll">
+<table id="p-table">
+<thead>
+<tr>
+<th>Date</th>
+<th>Client</th>
+<th title="one cabinet SN per site, from GESS">SN Faulty Product</th>
+<th>Product Model</th>
+<th>Description of error + cause</th>
+<th>Description of repair process</th>
+<th>Functional test</th>
+<th>PY-Warranty</th>
+<th>Maintenance Method</th>
+<th>SN New Product</th>
+<th>RMA</th>
+<th>Station (GESS)</th>
+<th>System installed (GESS)</th>
+<th>GESS commissioning date</th>
+<th title="grid connection points">Unit IDs in GESS</th>
+<th>Visit type</th>
+<th>Source</th>
+<th></th>
+</tr>
+</thead>
+<tbody id="p-tbody"></tbody>
+</table>
+</div>
+<div id="p-empty" class="empty" style="display:none;">No Pylontech visits logged yet.</div>
+<div class="export-row">
+<button id="p-export-csv">Export as CSV (Pylontech format)</button>
+</div>
+</div>
+</div>
+`;
+
+export default function Pylontech() {
+  const mountRef = useRef(null);
+
+useEffect(() => {
+  const $ = (id) => document.getElementById(id);
+
+          let visits = [];
+  let editingId = null;
+  let dataLoaded = false;
+
+          const COLUMNS = [
+            { key: 'date', header: 'Date' },
+            { key: 'client', header: 'Client' },
+            { key: 'snFaultyProduct', header: 'SN Faulty Product (one cabinet SN per site, from GESS)' },
+            { key: 'productModel', header: 'Product Model' },
+            { key: 'errorDescription', header: 'Description of the error + error cause' },
+            { key: 'repairDescription', header: 'Description of repair process' },
+            { key: 'functionalTest', header: 'Functional test' },
+            { key: 'pyWarranty', header: 'PY-Warranty' },
+            { key: 'maintenanceMethod', header: 'Maintenance Method' },
+            { key: 'snNewProduct', header: 'SN New Product' },
+            { key: 'rma', header: 'RMA' },
+            { key: 'stationGess', header: 'Station (GESS)' },
+            { key: 'systemInstalledGess', header: 'System installed (GESS)' },
+            { key: 'gessCommissioningDate', header: 'GESS commissioning date' },
+            { key: 'unitIdsGess', header: 'Unit IDs in GESS (grid connection points)' },
+            { key: 'visitType', header: 'Visit type' },
+            ];
+
+          function esc(s) {
+            return String(s ?? '').replace(/[&<>"']/g, (c) => ({
+              '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+            }[c]));
+          }
+
+          function setStatus(msg, isError) {
+            const el = $('p-status');
+            if (!el) return;
+            el.textContent = msg || '';
+            el.style.color = isError ? '#c0392b' : 'var(--accent)';
+            if (msg) setTimeout(() => { if (el.textContent === msg) el.textContent = ''; }, 4000);
+          }
+
+          async function apiList() {
+            const res = await fetch('/api/pylontech');
+            if (!res.ok) throw new Error('Failed to load visits');
+            return res.json();
+          }
+  async function apiCreate(payload) {
+    const res = await fetch('/api/pylontech', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('Failed to create visit');
+    return res.json();
+  }
+  async function apiUpdate(id, payload) {
+    const res = await fetch(`/api/pylontech/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('Failed to update visit');
+    return res.json();
+  }
+  async function apiDelete(id) {
+    const res = await fetch(`/api/pylontech/${id}`, { method: 'DELETE' });
+    if (!res.ok && res.status !== 404) throw new Error('Failed to delete visit');
+  }
+  function readForm() {
+    return {
+      date: $('p-date').value,
+      client: $('p-client').value.trim(),
+      snFaultyProduct: $('p-sn-faulty').value.trim(),
+      productModel: $('p-product-model').value,
+      errorDescription: $('p-error-desc').value.trim(),
+      repairDescription: $('p-repair-desc').value.trim(),
+      functionalTest: $('p-functional-test').value.trim() || 'TBC',
+      pyWarranty: $('p-warranty').value,
+      maintenanceMethod: $('p-maint-method').value.trim(),
+      snNewProduct: $('p-sn-new').value.trim() || '-',
+      rma: $('p-rma').value.trim() || '-',
+      stationGess: $('p-station').value.trim(),
+      systemInstalledGess: $('p-system-installed').value.trim(),
+      gessCommissioningDate: $('p-commissioning-date').value,
+      unitIdsGess: $('p-unit-ids').value.trim(),
+      visitType: $('p-visit-type').value.trim() || 'Site visit',
+    };
+  }
+
+          function fillForm(v) {
+            $('p-date').value = v.date || '';
+            $('p-client').value = v.client || '';
+            $('p-sn-faulty').value = v.snFaultyProduct || '';
+            $('p-product-model').value = v.productModel || 'L260';
+            $('p-error-desc').value = v.errorDescription || '';
+            $('p-repair-desc').value = v.repairDescription || '';
+            $('p-functional-test').value = v.functionalTest || '';
+            $('p-warranty').value = v.pyWarranty || 'Yes';
+            $('p-maint-method').value = v.maintenanceMethod || '';
+            $('p-sn-new').value = v.snNewProduct || '';
+            $('p-rma').value = v.rma || '';
+            $('p-station').value = v.stationGess || '';
+            $('p-system-installed').value = v.systemInstalledGess || '';
+            $('p-commissioning-date').value = v.gessCommissioningDate || '';
+            $('p-unit-ids').value = v.unitIdsGess || '';
+            $('p-visit-type').value = v.visitType || 'Site visit';
+          }
+
+          function resetForm() {
+            editingId = null;
+            $('p-date').value = new Date().toISOString().slice(0, 10);
+            $('p-client').value = '';
+            $('p-sn-faulty').value = '';
+            $('p-product-model').value = 'L260';
+            $('p-error-desc').value = '';
+            $('p-repair-desc').value = '';
+            $('p-functional-test').value = '';
+            $('p-warranty').value = 'Yes';
+            $('p-maint-method').value = '';
+            $('p-sn-new').value = '';
+            $('p-rma').value = '';
+            $('p-station').value = '';
+            $('p-system-installed').value = '';
+            $('p-commissioning-date').value = '';
+            $('p-unit-ids').value = '';
+            $('p-visit-type').value = 'Site visit';
+            $('p-add-btn').textContent = 'Add visit';
+            $('p-cancel-edit-btn').style.display = 'none';
+          }
+
+          window.editPylontechVisit = function (id) {
+            const v = visits.find((x) => String(x.id) === String(id));
+            if (!v) return;
+            editingId = id;
+            fillForm(v);
+            $('p-add-btn').textContent = 'Save changes';
+            $('p-cancel-edit-btn').style.display = '';
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          };
+
+          window.deletePylontechVisit = async function (id) {
+            try {
+              await apiDelete(id);
+              visits = visits.filter((v) => String(v.id) !== String(id));
+              if (String(editingId) === String(id)) resetForm();
+              setStatus('Visit deleted');
+            } catch (e) {
+              setStatus('Delete failed — check your connection', true);
+            }
+            render();
+          };
+
+          function matchesFilter(v, q) {
+            if (!q) return true;
+            q = q.toLowerCase();
+            return [v.client, v.stationGess, v.snFaultyProduct, v.systemInstalledGess, v.unitIdsGess]
+            .some((f) => String(f || '').toLowerCase().includes(q));
+          }
+  function render() {
+    const q = ($('p-search') && $('p-search').value || '').trim();
+    const filtered = visits.filter((v) => matchesFilter(v, q));
+
+  $('p-stat-count').textContent = visits.length;
+    $('p-stat-clients').textContent = new Set(visits.map((v) => v.client).filter(Boolean)).size;
+    $('p-stat-stations').textContent = new Set(visits.map((v) => v.stationGess).filter(Boolean)).size;
+
+  const tbody = $('p-tbody');
+    if (!filtered.length) {
+      tbody.innerHTML = '';
+      $('p-empty').style.display = '';
+    } else {
+      $('p-empty').style.display = 'none';
+      tbody.innerHTML = filtered.map((v) => `
+      <tr>
+      <td>${esc(v.date)}</td>
+      <td>${esc(v.client)}</td>
+      <td>${esc(v.snFaultyProduct)}</td>
+      <td>${esc(v.productModel)}</td>
+      <td class="wrap-cell">${esc(v.errorDescription)}</td>
+      <td class="wrap-cell">${esc(v.repairDescription)}</td>
+      <td>${esc(v.functionalTest)}</td>
+      <td>${esc(v.pyWarranty)}</td>
+      <td>${esc(v.maintenanceMethod)}</td>
+      <td>${esc(v.snNewProduct)}</td>
+      <td>${esc(v.rma)}</td>
+      <td>${esc(v.stationGess)}</td>
+      <td>${esc(v.systemInstalledGess)}</td>
+      <td>${esc(v.gessCommissioningDate)}</td>
+      <td class="wrap-cell">${esc(v.unitIdsGess)}</td>
+      <td>${esc(v.visitType)}</td>
+      <td>${v.sourceEntryId ? '<span class="badge">From tracker</span>' : '<span class="badge badge-manual">Manual</span>'}</td>
+      <td class="row-actions">
+      <button class="btn-link" onclick="window.editPylontechVisit('${v.id}')">Edit</button>
+      <button class="btn-danger" onclick="window.deletePylontechVisit('${v.id}')">&times;</button>
+      </td>
+      </tr>
+      `).join('');
+    }
+  }
+
+          function downloadFile(filename, content, mime) {
+            const blob = new Blob([content], { type: mime });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+          }
+
+          const BOM = '﻿';
+
+          $('p-export-csv').addEventListener('click', () => {
+            const headers = COLUMNS.map((c) => c.header);
+            const rows = [headers, ...visits.map((v) => COLUMNS.map((c) => v[c.key] ?? ''))];
+            const csv = BOM + rows.map((r) => r.map((val) => `"${String(val).replace(/"/g, '""')}"`).join(',')).join('\n');
+            downloadFile('pylontech-site-visits.csv', csv, 'text/csv;charset=utf-8;');
+            setStatus('CSV downloaded ✓');
+          });
+
+          $('p-search').addEventListener('input', render);
+
+          $('p-add-btn').addEventListener('click', async () => {
+            if (!dataLoaded) return;
+            const payload = readForm();
+            if (!payload.date) { setStatus('Please pick a date', true); return; }
+            $('p-add-btn').disabled = true;
+            try {
+              if (editingId) {
+                const updated = await apiUpdate(editingId, payload);
+                const idx = visits.findIndex((v) => String(v.id) === String(editingId));
+                if (idx !== -1) visits[idx] = updated;
+                setStatus('Visit updated ✓');
+              } else {
+                const created = await apiCreate(payload);
+                visits.unshift(created);
+                setStatus('Visit added ✓');
+              }
+              resetForm();
+              render();
+            } catch (e) {
+              setStatus('Save failed — check your connection', true);
+            }
+            $('p-add-btn').disabled = false;
+          });
+
+          $('p-cancel-edit-btn').addEventListener('click', () => {
+            resetForm();
+          });
+  (async function init() {
+    $('loading-banner').style.display = '';
+    $('p-add-btn').disabled = true;
+    try {
+      visits = await apiList();
+    } catch (e) {
+      setStatus('Could not load saved visits — check your connection', true);
+      visits = [];
+    }
+    dataLoaded = true;
+    $('loading-banner').style.display = 'none';
+    $('p-add-btn').disabled = false;
+    resetForm();
+    render();
+  })();
+
+          return () => {
+            delete window.editPylontechVisit;
+            delete window.deletePylontechVisit;
+          };
+}, []);
+
+return (
+  <>
+  <Head>
+  <title>Pylontech Site Visit Tracker</title>
+  </Head>
+  <style jsx global>{`
+  :root {
+  --accent: #2f6e4f;
+  --accent-soft: #e7f2ec;
+  --border: #e4e4e4;
+  --muted: #6b6b6b;
+  --danger: #c0392b;
+  --bg: #f7f7f5;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1c1c1c; }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 24px 18px 60px; }
+  .nav-row { display: flex; align-items: center; gap: 16px; }
+  .nav-link { color: var(--accent); text-decoration: none; font-size: 14px; font-weight: 600; }
+  .nav-link:hover { text-decoration: underline; }
+  .nav-title { font-size: 22px; font-weight: 700; }
+  .sub { color: var(--muted); font-size: 14px; margin: 6px 0 20px; }
+  .loading-banner { background: #fff3cd; border: 1px solid #ffe69c; color: #7a5c00; padding: 8px 12px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; }
+  .card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 18px; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 16px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field.wide { grid-column: 1 / -1; }
+  .field label { font-size: 12.5px; font-weight: 600; color: #333; }
+  .field .hint { font-weight: 400; color: var(--muted); }
+  input, select, textarea {
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 14px;
+  font-family: inherit; width: 100%; background: #fff; color: #1c1c1c;
+  }
+  textarea { resize: vertical; }
+  .top-actions { display: flex; gap: 8px; margin-top: 14px; }
+  button {
+  border: none; border-radius: 8px; padding: 9px 16px; font-size: 14px; font-weight: 600;
+  cursor: pointer; font-family: inherit;
+  }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover { background: #275a41; }
+  .btn-secondary { background: var(--accent-soft); color: var(--accent); }
+  .btn-secondary:hover { background: #dcece3; }
+  .status { font-size: 12.5px; color: var(--accent); height: 16px; margin-top: 8px; }
+  .list-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+  .summary { display: flex; gap: 18px; }
+  .summary .stat .num { font-size: 20px; font-weight: 700; }
+  .summary .stat .lbl { font-size: 12px; color: var(--muted); }
+  .search-box { max-width: 260px; }
+  .table-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; min-width: 1600px; }
+  thead th {
+  text-align: left; background: var(--accent-soft); color: var(--accent); padding: 8px 10px;
+  position: sticky; top: 0; white-space: nowrap; border-bottom: 1px solid var(--border);
+  }
+  tbody td { padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; vertical-align: top; }
+  tbody td.wrap-cell { white-space: normal; min-width: 220px; max-width: 320px; }
+  tbody tr:hover { background: #fafafa; }
+  .row-actions { display: flex; gap: 6px; white-space: nowrap; }
+  .btn-link { background: transparent; color: var(--accent); padding: 2px 6px; font-size: 12px; }
+  .btn-link:hover { text-decoration: underline; }
+  .btn-danger { background: transparent; color: var(--danger); padding: 2px 6px; font-size: 14px; }
+  .btn-danger:hover { text-decoration: underline; }
+  .badge { background: var(--accent-soft); color: var(--accent); padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .badge-manual { background: #f0f0f0; color: #555; }
+  .empty { text-align: center; color: var(--muted); padding: 30px 0; font-size: 14px; }
+  .export-row { display: flex; justify-content: flex-end; margin-top: 14px; }
+  .export-row button { background: var(--accent-soft); color: var(--accent); }
+  .export-row button:hover { background: #dcece3; }
+  @media (max-width: 700px) {
+  .grid2 { grid-template-columns: 1fr; }
+  }
+  `}</style>
+<div ref={mountRef} dangerouslySetInnerHTML={{ __html: BODY_HTML }} />
+  </>
+);
+}
