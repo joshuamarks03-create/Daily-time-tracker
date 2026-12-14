@@ -53,7 +53,9 @@ const BODY_HTML = `
 <label>Product Model</label>
 <select id="p-product-model">
 <option value="L260">L260</option>
+<option value="L520">L520</option>
 <option value="A200">A200</option>
+<option value="A1000">A1000</option>
 <option value="TBC">TBC</option>
 <option value="Other">Other</option>
 </select>
@@ -246,8 +248,29 @@ useEffect(() => {
     if (!el) return;
     const station = ($('p-station').value || '').trim().toLowerCase();
     const matches = station ? siteList.filter((s) => s.location.toLowerCase().includes(station)) : siteList;
-    const sns = [...new Set(matches.map((s) => s.cabinetSN).filter(Boolean))];
-    el.innerHTML = sns.map((sn) => `<option value="${esc(sn)}"></option>`).join('');
+    const seen = new Map();
+    matches.forEach((s) => { if (s.cabinetSN && !seen.has(s.cabinetSN)) seen.set(s.cabinetSN, s); });
+    el.innerHTML = [...seen.values()].map((s) => {
+      const label = [s.cabinetNum ? `Cabinet ${s.cabinetNum}` : null, s.product || null].filter(Boolean).join(' · ');
+      return `<option value="${esc(s.cabinetSN)}" label="${esc(label)}"></option>`;
+    }).join('');
+  }
+  function autofillFromSn() {
+    const snVal = ($('p-sn-faulty').value || '').trim();
+    if (!snVal) return;
+    const match = siteList.find((s) => s.cabinetSN === snVal);
+    if (!match) return;
+    if (match.location && $('p-station').value.trim().toLowerCase() !== match.location.toLowerCase()) {
+      $('p-station').value = match.location;
+    }
+    if (!$('p-client').readOnly && match.customer) $('p-client').value = match.customer;
+    const knownProducts = ['L260', 'L520', 'A200', 'A1000', 'TBC', 'Other'];
+    $('p-product-model').value = knownProducts.includes(match.product) ? match.product : 'Other';
+    const siblings = siteList.filter((s) => s.location === match.location);
+    const counts = {};
+    siblings.forEach((s) => { if (s.product) counts[s.product] = (counts[s.product] || 0) + 1; });
+    $('p-system-installed').value = Object.entries(counts).map(([p, n]) => `${n} x ${p}`).join(', ');
+    updateSnOptions();
   }
   async function apiCreate(payload) {
     const res = await fetch('/api/pylontech', {
@@ -355,6 +378,7 @@ useEffect(() => {
             resetForm();
             editingId = id;
             fillForm(v);
+            updateSnOptions();
             $('p-add-btn').textContent = 'Save changes';
             $('p-cancel-edit-btn').style.display = '';
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -374,7 +398,7 @@ useEffect(() => {
             setLinkingBanner(e);
             $('p-add-btn').textContent = 'Add visit';
             window.scrollTo({ top: 0, behavior: 'smooth' });
-              };
+          };
 
           window.deletePylontechVisit = async function (id) {
             try {
@@ -576,6 +600,7 @@ useEffect(() => {
 
           $('p-search').addEventListener('input', render);
   $('p-station').addEventListener('input', updateSnOptions);
+  $('p-sn-faulty').addEventListener('input', autofillFromSn);
 
           $('p-add-btn').addEventListener('click', async () => {
             if (!dataLoaded) return;
