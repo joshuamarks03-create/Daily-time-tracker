@@ -13,8 +13,10 @@ const BODY_HTML = `
 <div class="card" id="pending-card" style="display:none;">
 <div class="list-head">
 <div class="nav-title2">Site visits needing Pylontech info <span class="badge badge-pending" id="p-pending-count">0</span></div>
+<button id="p-pending-toggle" class="btn-link">Hide</button>
 </div>
-<div class="sub" style="margin:0 0 12px;">Pulled from your Time Tracker site visits. Fill one in to create its Pylontech record — this never changes the Time Tracker entry.</div>
+<div id="p-pending-body">
+<div class="sub" style="margin:0 0 12px;">Pulled from your Time Tracker site visits for this month. Fill one in to create its Pylontech record, or dismiss it if no Pylontech report is needed — neither changes the Time Tracker entry.</div>
 <div class="table-scroll">
 <table id="p-pending-table">
 <thead>
@@ -27,6 +29,8 @@ const BODY_HTML = `
 </thead>
 <tbody id="p-pending-tbody"></tbody>
 </table>
+</div>
+<div id="p-dismissed-row" class="dismissed-row" style="display:none;"></div>
 </div>
 </div>
 
@@ -161,7 +165,8 @@ const BODY_HTML = `
 </div>
 </div>
 </div>
-`;export default function Pylontech() {
+`;
+export default function Pylontech() {
   const mountRef = useRef(null);
 
 useEffect(() => {
@@ -293,31 +298,32 @@ useEffect(() => {
             el.style.display = '';
             el.textContent = `Filling in Pylontech info for the Time Tracker site visit on ${entry.date} (${entry.client || 'no client'}). Date and client are pulled in read-only; saving will not change the Time Tracker entry.`;
           }
-  function resetForm() {
-    editingId = null;
-    linkingEntryId = null;
-    setLinkingBanner(null);
-    $('p-date').value = new Date().toISOString().slice(0, 10);
-    $('p-date').readOnly = false;
-    $('p-client').value = '';
-    $('p-client').readOnly = false;
-    $('p-sn-faulty').value = '';
-    $('p-product-model').value = 'L260';
-    $('p-error-desc').value = '';
-    $('p-repair-desc').value = '';
-    $('p-functional-test').value = '';
-    $('p-warranty').value = 'Yes';
-    $('p-maint-method').value = '';
-    $('p-sn-new').value = '';
-    $('p-rma').value = '';
-    $('p-station').value = '';
-    $('p-system-installed').value = '';
-    $('p-commissioning-date').value = '';
-    $('p-unit-ids').value = '';
-    $('p-visit-type').value = 'Site visit';
-    $('p-add-btn').textContent = 'Add visit';
-    $('p-cancel-edit-btn').style.display = 'none';
-  }
+
+          function resetForm() {
+            editingId = null;
+            linkingEntryId = null;
+            setLinkingBanner(null);
+            $('p-date').value = new Date().toISOString().slice(0, 10);
+            $('p-date').readOnly = false;
+            $('p-client').value = '';
+            $('p-client').readOnly = false;
+            $('p-sn-faulty').value = '';
+            $('p-product-model').value = 'L260';
+            $('p-error-desc').value = '';
+            $('p-repair-desc').value = '';
+            $('p-functional-test').value = '';
+            $('p-warranty').value = 'Yes';
+            $('p-maint-method').value = '';
+            $('p-sn-new').value = '';
+            $('p-rma').value = '';
+            $('p-station').value = '';
+            $('p-system-installed').value = '';
+            $('p-commissioning-date').value = '';
+            $('p-unit-ids').value = '';
+            $('p-visit-type').value = 'Site visit';
+            $('p-add-btn').textContent = 'Add visit';
+            $('p-cancel-edit-btn').style.display = 'none';
+          }
 
           window.editPylontechVisit = function (id) {
             const v = visits.find((x) => String(x.id) === String(id));
@@ -369,22 +375,75 @@ useEffect(() => {
             return new Set(visits.map((v) => v.sourceEntryId).filter((x) => x !== null && x !== undefined).map(String));
           }
 
+          const DISMISS_KEY = 'pylontech_dismissed_entry_ids';
+  function loadDismissed() {
+    try {
+      const raw = window.localStorage.getItem(DISMISS_KEY);
+      return raw ? new Set(JSON.parse(raw)) : new Set();
+    } catch (e) {
+      return new Set();
+    }
+  }
+  function saveDismissed(set) {
+    try {
+      window.localStorage.setItem(DISMISS_KEY, JSON.stringify([...set]));
+    } catch (e) {}
+  }
+  let dismissedIds = loadDismissed();
+
+          const COLLAPSE_KEY = 'pylontech_pending_collapsed';
+  let pendingCollapsed = (function () {
+    try { return window.localStorage.getItem(COLLAPSE_KEY) === '1'; } catch (e) { return false; }
+  })();
+  function setPendingCollapsed(val) {
+    pendingCollapsed = val;
+    try { window.localStorage.setItem(COLLAPSE_KEY, val ? '1' : '0'); } catch (e) {}
+    $('p-pending-body').style.display = val ? 'none' : '';
+    $('p-pending-toggle').textContent = val ? 'Show' : 'Hide';
+  }
+  $('p-pending-toggle').addEventListener('click', () => setPendingCollapsed(!pendingCollapsed));
+  setPendingCollapsed(pendingCollapsed);
+
+          window.dismissPylontechEntry = function (entryId) {
+            dismissedIds.add(String(entryId));
+            saveDismissed(dismissedIds);
+            renderPending();
+          };
+
+          window.restoreDismissedPylontechEntries = function () {
+            dismissedIds = new Set();
+            saveDismissed(dismissedIds);
+            renderPending();
+          };
+
           function getMonthVisits() {
             const key = fmtMonthKey(currentMonth);
             return visits.filter((v) => v && typeof v.date === 'string' && v.date.slice(0, 7) === key);
           }
 
+          function monthSiteEntries() {
+            const key = fmtMonthKey(currentMonth);
+            return allEntries.filter((e) => e.type === 'site' && typeof e.date === 'string' && e.date.slice(0, 7) === key);
+          }
+
           function pendingEntries() {
             const linked = linkedEntryIds();
-            return allEntries.filter((e) => e.type === 'site' && !linked.has(String(e.id)));
+            return monthSiteEntries().filter((e) => !linked.has(String(e.id)) && !dismissedIds.has(String(e.id)));
+          }
+
+          function dismissedThisMonth() {
+            const linked = linkedEntryIds();
+            return monthSiteEntries().filter((e) => !linked.has(String(e.id)) && dismissedIds.has(String(e.id)));
           }
 
           function renderPending() {
             const pending = pendingEntries();
+            const dismissed = dismissedThisMonth();
             const card = $('pending-card');
             const tbody = $('p-pending-tbody');
+            const dismissedRow = $('p-dismissed-row');
             $('p-pending-count').textContent = pending.length;
-            if (!pending.length) {
+            if (!pending.length && !dismissed.length) {
               card.style.display = 'none';
               tbody.innerHTML = '';
               return;
@@ -395,9 +454,19 @@ useEffect(() => {
             <td>${esc(e.date)}</td>
             <td>${esc(e.client)}</td>
             <td class="wrap-cell">${esc(e.desc)}</td>
-            <td class="row-actions"><button class="btn-link" onclick="window.fillFromPylontechEntry('${e.id}')">Fill in Pylontech info</button></td>
+            <td class="row-actions">
+            <button class="btn-link" onclick="window.fillFromPylontechEntry('${e.id}')">Fill in Pylontech info</button>
+            <button class="btn-link" onclick="window.dismissPylontechEntry('${e.id}')">Not a Pylontech visit</button>
+            </td>
             </tr>
             `).join('');
+            if (dismissed.length) {
+              dismissedRow.style.display = '';
+              dismissedRow.innerHTML = `${dismissed.length} dismissed this month — <button class="btn-link" onclick="window.restoreDismissedPylontechEntries()">Restore</button>`;
+            } else {
+              dismissedRow.style.display = 'none';
+              dismissedRow.innerHTML = '';
+            }
           }
 
           function render() {
@@ -409,7 +478,8 @@ useEffect(() => {
   $('p-stat-count').textContent = monthVisits.length;
             $('p-stat-clients').textContent = new Set(monthVisits.map((v) => v.client).filter(Boolean)).size;
             $('p-stat-stations').textContent = new Set(monthVisits.map((v) => v.stationGess).filter(Boolean)).size;
-            const tbody = $('p-tbody');
+
+  const tbody = $('p-tbody');
             if (!filtered.length) {
               tbody.innerHTML = '';
               $('p-empty').style.display = '';
@@ -533,11 +603,14 @@ useEffect(() => {
     resetForm();
     render();
   })();
-  return () => {
-    delete window.editPylontechVisit;
-    delete window.deletePylontechVisit;
-    delete window.fillFromPylontechEntry;
-  };
+
+          return () => {
+            delete window.editPylontechVisit;
+            delete window.deletePylontechVisit;
+            delete window.fillFromPylontechEntry;
+            delete window.dismissPylontechEntry;
+            delete window.restoreDismissedPylontechEntries;
+          };
 }, []);
 
 return (
@@ -565,6 +638,7 @@ return (
   .sub { color: var(--muted); font-size: 14px; margin: 6px 0 20px; }
   .loading-banner { background: #fff3cd; border: 1px solid #ffe69c; color: #7a5c00; padding: 8px 12px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; }
   .linking-banner { background: #e7f2ec; border: 1px solid #cfe6da; color: #1d4a33; padding: 8px 12px; border-radius: 8px; margin-top: 12px; font-size: 12.5px; }
+  .dismissed-row { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
   .card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 18px; }
   .grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 16px; }
   .field { display: flex; flex-direction: column; gap: 4px; }
