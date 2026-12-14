@@ -114,6 +114,11 @@ const BODY_HTML = `
 <div id="p-status" class="status"></div>
 </div>
 <div class="card">
+<div class="month-nav">
+<button id="p-prev-month">&larr; Prev</button>
+<div class="label" id="p-month-label">—</div>
+<button id="p-next-month">Next &rarr;</button>
+</div>
 <div class="list-head">
 <div class="summary">
 <div class="stat"><div class="num" id="p-stat-count">0</div><div class="lbl">Visits</div></div>
@@ -151,12 +156,12 @@ const BODY_HTML = `
 </div>
 <div id="p-empty" class="empty" style="display:none;">No Pylontech visits logged yet.</div>
 <div class="export-row">
-<button id="p-export-csv">Export as CSV (Pylontech format)</button>
+<button id="p-export-csv">Export month as CSV (Pylontech format)</button>
+<button id="p-export-all-csv">Export ALL as CSV</button>
 </div>
 </div>
 </div>
-`;
-export default function Pylontech() {
+`;export default function Pylontech() {
   const mountRef = useRef(null);
 
 useEffect(() => {
@@ -167,6 +172,11 @@ useEffect(() => {
   let editingId = null;
   let linkingEntryId = null;
   let dataLoaded = false;
+  let currentMonth = new Date();
+  currentMonth.setDate(1);
+
+          function fmtMonthKey(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
+  function fmtMonthLabel(d) { return d.toLocaleString('en-US', { month: 'long', year: 'numeric' }); }
 
           const COLUMNS = [
             { key: 'date', header: 'Date' },
@@ -359,6 +369,11 @@ useEffect(() => {
             return new Set(visits.map((v) => v.sourceEntryId).filter((x) => x !== null && x !== undefined).map(String));
           }
 
+          function getMonthVisits() {
+            const key = fmtMonthKey(currentMonth);
+            return visits.filter((v) => v && typeof v.date === 'string' && v.date.slice(0, 7) === key);
+          }
+
           function pendingEntries() {
             const linked = linkedEntryIds();
             return allEntries.filter((e) => e.type === 'site' && !linked.has(String(e.id)));
@@ -386,12 +401,14 @@ useEffect(() => {
           }
 
           function render() {
+            $('p-month-label').textContent = fmtMonthLabel(currentMonth);
+            const monthVisits = getMonthVisits();
             const q = ($('p-search') && $('p-search').value || '').trim();
-            const filtered = visits.filter((v) => matchesFilter(v, q));
+            const filtered = monthVisits.filter((v) => matchesFilter(v, q));
 
-  $('p-stat-count').textContent = visits.length;
-            $('p-stat-clients').textContent = new Set(visits.map((v) => v.client).filter(Boolean)).size;
-            $('p-stat-stations').textContent = new Set(visits.map((v) => v.stationGess).filter(Boolean)).size;
+  $('p-stat-count').textContent = monthVisits.length;
+            $('p-stat-clients').textContent = new Set(monthVisits.map((v) => v.client).filter(Boolean)).size;
+            $('p-stat-stations').textContent = new Set(monthVisits.map((v) => v.stationGess).filter(Boolean)).size;
             const tbody = $('p-tbody');
             if (!filtered.length) {
               tbody.innerHTML = '';
@@ -441,13 +458,27 @@ useEffect(() => {
 
           const BOM = '﻿';
 
-          $('p-export-csv').addEventListener('click', () => {
+          function buildCsv(list) {
             const headers = COLUMNS.map((c) => c.header);
-            const rows = [headers, ...visits.map((v) => COLUMNS.map((c) => v[c.key] ?? ''))];
-            const csv = BOM + rows.map((r) => r.map((val) => `"${String(val).replace(/"/g, '""')}"`).join(',')).join('\n');
-            downloadFile('pylontech-site-visits.csv', csv, 'text/csv;charset=utf-8;');
+            const rows = [headers, ...list.map((v) => COLUMNS.map((c) => v[c.key] ?? ''))];
+            return BOM + rows.map((r) => r.map((val) => `"${String(val).replace(/"/g, '""')}"`).join(',')).join('\n');
+          }
+
+          $('p-export-csv').addEventListener('click', () => {
+            const monthVisits = getMonthVisits();
+            if (!monthVisits.length) { setStatus('Nothing to export for this month', true); return; }
+            downloadFile(`pylontech-site-visits-${fmtMonthKey(currentMonth)}.csv`, buildCsv(monthVisits), 'text/csv;charset=utf-8;');
             setStatus('CSV downloaded ✓');
           });
+
+          $('p-export-all-csv').addEventListener('click', () => {
+            if (!visits.length) { setStatus('Nothing to export', true); return; }
+            downloadFile('pylontech-site-visits-ALL.csv', buildCsv(visits), 'text/csv;charset=utf-8;');
+            setStatus('Full export downloaded ✓');
+          });
+
+          $('p-prev-month').addEventListener('click', () => { currentMonth.setMonth(currentMonth.getMonth() - 1); render(); });
+  $('p-next-month').addEventListener('click', () => { currentMonth.setMonth(currentMonth.getMonth() + 1); render(); });
 
           $('p-search').addEventListener('input', render);
 
@@ -468,6 +499,11 @@ useEffect(() => {
                 visits.unshift(created);
                 setStatus('Visit added ✓');
               }
+              const savedMonth = payload.date ? payload.date.slice(0, 7) : null;
+              if (savedMonth && savedMonth !== fmtMonthKey(currentMonth)) {
+                currentMonth = new Date(payload.date + 'T00:00:00');
+                currentMonth.setDate(1);
+              }
               resetForm();
               render();
             } catch (e) {
@@ -475,9 +511,10 @@ useEffect(() => {
             }
             $('p-add-btn').disabled = false;
           });
-  $('p-cancel-edit-btn').addEventListener('click', () => {
-    resetForm();
-  });
+
+          $('p-cancel-edit-btn').addEventListener('click', () => {
+            resetForm();
+          });
   (async function init() {
     $('loading-banner').style.display = '';
     $('p-add-btn').disabled = true;
@@ -496,12 +533,11 @@ useEffect(() => {
     resetForm();
     render();
   })();
-
-          return () => {
-            delete window.editPylontechVisit;
-            delete window.deletePylontechVisit;
-            delete window.fillFromPylontechEntry;
-          };
+  return () => {
+    delete window.editPylontechVisit;
+    delete window.deletePylontechVisit;
+    delete window.fillFromPylontechEntry;
+  };
 }, []);
 
 return (
@@ -552,6 +588,9 @@ return (
   .btn-secondary { background: var(--accent-soft); color: var(--accent); }
   .btn-secondary:hover { background: #dcece3; }
   .status { font-size: 12.5px; color: var(--accent); height: 16px; margin-top: 8px; }
+  .month-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .month-nav .label { font-weight: 700; font-size: 16px; }
+  .month-nav button { background: var(--accent-soft); color: var(--accent); padding: 6px 12px; }
   .list-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
   .summary { display: flex; gap: 18px; }
   .summary .stat .num { font-size: 20px; font-weight: 700; }
@@ -576,7 +615,7 @@ return (
   .badge-manual { background: #f0f0f0; color: #555; }
   .badge-pending { background: #fde8d2; color: #8a4b00; }
   .empty { text-align: center; color: var(--muted); padding: 30px 0; font-size: 14px; }
-  .export-row { display: flex; justify-content: flex-end; margin-top: 14px; }
+  .export-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
   .export-row button { background: var(--accent-soft); color: var(--accent); }
   .export-row button:hover { background: #dcece3; }
   @media (max-width: 700px) {
