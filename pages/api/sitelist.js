@@ -17,7 +17,7 @@ export default async function handler(req, res) {
     const token = await client.authorize();
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/${encodeURIComponent(RANGE)}`;
     const resp = await fetch(url, { headers: { Authorization: `Bearer ${token.access_token}` } });
-    if (!resp.ok) throw new Error('Sheets API error ' + resp.status);
+    if (!resp.ok) throw new Error('Sheets API error ' + resp.status + ' ' + (await resp.text()).slice(0, 300));
     const body = await resp.json();
     const rows = body.values || [];
     const header = rows[0] || [];
@@ -40,6 +40,6 @@ export default async function handler(req, res) {
     res.status(200).json(list);
   } catch (e) {
     console.error(e);
-    res.status(500).json({ error: 'Failed to load site list' });
+    res.status(500).json({ error: 'Failed to load site list', detail: String(e && e.message || e).slice(0, 400) });
   }
 }
