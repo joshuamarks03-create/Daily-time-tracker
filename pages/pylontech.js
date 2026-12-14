@@ -10,6 +10,26 @@ const BODY_HTML = `
 <div class="sub">Log Pylontech service-report details per site visit. Export anytime in the exact report format.</div>
 <div id="loading-banner" class="loading-banner" style="display:none;">Loading saved visits...</div>
 
+<div class="card" id="pending-card" style="display:none;">
+<div class="list-head">
+<div class="nav-title2">Site visits needing Pylontech info <span class="badge badge-pending" id="p-pending-count">0</span></div>
+</div>
+<div class="sub" style="margin:0 0 12px;">Pulled from your Time Tracker site visits. Fill one in to create its Pylontech record — this never changes the Time Tracker entry.</div>
+<div class="table-scroll">
+<table id="p-pending-table">
+<thead>
+<tr>
+<th>Date</th>
+<th>Client</th>
+<th>Description</th>
+<th></th>
+</tr>
+</thead>
+<tbody id="p-pending-tbody"></tbody>
+</table>
+</div>
+</div>
+
 <div class="card">
 <div class="grid2">
 <div class="field">
@@ -86,6 +106,7 @@ const BODY_HTML = `
 <input id="p-visit-type" type="text" placeholder="Site visit" />
 </div>
 </div>
+<div id="p-linking-banner" class="linking-banner" style="display:none;"></div>
 <div class="top-actions">
 <button id="p-add-btn" class="btn-primary" disabled>Add visit</button>
 <button id="p-cancel-edit-btn" class="btn-secondary" style="display:none;">Cancel edit</button>
@@ -135,7 +156,6 @@ const BODY_HTML = `
 </div>
 </div>
 `;
-
 export default function Pylontech() {
   const mountRef = useRef(null);
 
@@ -143,7 +163,9 @@ useEffect(() => {
   const $ = (id) => document.getElementById(id);
 
           let visits = [];
+  let allEntries = [];
   let editingId = null;
+  let linkingEntryId = null;
   let dataLoaded = false;
 
           const COLUMNS = [
@@ -184,6 +206,11 @@ useEffect(() => {
             if (!res.ok) throw new Error('Failed to load visits');
             return res.json();
           }
+  async function apiEntriesList() {
+    const res = await fetch('/api/entries');
+    if (!res.ok) throw new Error('Failed to load time tracker entries');
+    return res.json();
+  }
   async function apiCreate(payload) {
     const res = await fetch('/api/pylontech', {
       method: 'POST',
@@ -246,35 +273,66 @@ useEffect(() => {
             $('p-visit-type').value = v.visitType || 'Site visit';
           }
 
-          function resetForm() {
-            editingId = null;
-            $('p-date').value = new Date().toISOString().slice(0, 10);
-            $('p-client').value = '';
-            $('p-sn-faulty').value = '';
-            $('p-product-model').value = 'L260';
-            $('p-error-desc').value = '';
-            $('p-repair-desc').value = '';
-            $('p-functional-test').value = '';
-            $('p-warranty').value = 'Yes';
-            $('p-maint-method').value = '';
-            $('p-sn-new').value = '';
-            $('p-rma').value = '';
-            $('p-station').value = '';
-            $('p-system-installed').value = '';
-            $('p-commissioning-date').value = '';
-            $('p-unit-ids').value = '';
-            $('p-visit-type').value = 'Site visit';
-            $('p-add-btn').textContent = 'Add visit';
-            $('p-cancel-edit-btn').style.display = 'none';
+          function setLinkingBanner(entry) {
+            const el = $('p-linking-banner');
+            if (!entry) {
+              el.style.display = 'none';
+              el.textContent = '';
+              return;
+            }
+            el.style.display = '';
+            el.textContent = `Filling in Pylontech info for the Time Tracker site visit on ${entry.date} (${entry.client || 'no client'}). Date and client are pulled in read-only; saving will not change the Time Tracker entry.`;
           }
+  function resetForm() {
+    editingId = null;
+    linkingEntryId = null;
+    setLinkingBanner(null);
+    $('p-date').value = new Date().toISOString().slice(0, 10);
+    $('p-date').readOnly = false;
+    $('p-client').value = '';
+    $('p-client').readOnly = false;
+    $('p-sn-faulty').value = '';
+    $('p-product-model').value = 'L260';
+    $('p-error-desc').value = '';
+    $('p-repair-desc').value = '';
+    $('p-functional-test').value = '';
+    $('p-warranty').value = 'Yes';
+    $('p-maint-method').value = '';
+    $('p-sn-new').value = '';
+    $('p-rma').value = '';
+    $('p-station').value = '';
+    $('p-system-installed').value = '';
+    $('p-commissioning-date').value = '';
+    $('p-unit-ids').value = '';
+    $('p-visit-type').value = 'Site visit';
+    $('p-add-btn').textContent = 'Add visit';
+    $('p-cancel-edit-btn').style.display = 'none';
+  }
 
           window.editPylontechVisit = function (id) {
             const v = visits.find((x) => String(x.id) === String(id));
             if (!v) return;
+            resetForm();
             editingId = id;
             fillForm(v);
             $('p-add-btn').textContent = 'Save changes';
             $('p-cancel-edit-btn').style.display = '';
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          };
+
+          window.fillFromPylontechEntry = function (entryId) {
+            const e = allEntries.find((x) => String(x.id) === String(entryId));
+            if (!e) return;
+            resetForm();
+            linkingEntryId = entryId;
+            $('p-date').value = e.date || '';
+            $('p-client').value = e.client || '';
+            $('p-date').readOnly = true;
+            $('p-client').readOnly = true;
+            $('p-repair-desc').value = e.desc || '';
+            $('p-visit-type').value = 'Site visit';
+            setLinkingBanner(e);
+            $('p-add-btn').textContent = 'Add visit';
             window.scrollTo({ top: 0, behavior: 'smooth' });
           };
 
@@ -296,47 +354,78 @@ useEffect(() => {
             return [v.client, v.stationGess, v.snFaultyProduct, v.systemInstalledGess, v.unitIdsGess]
             .some((f) => String(f || '').toLowerCase().includes(q));
           }
-  function render() {
-    const q = ($('p-search') && $('p-search').value || '').trim();
-    const filtered = visits.filter((v) => matchesFilter(v, q));
+
+          function linkedEntryIds() {
+            return new Set(visits.map((v) => v.sourceEntryId).filter((x) => x !== null && x !== undefined).map(String));
+          }
+
+          function pendingEntries() {
+            const linked = linkedEntryIds();
+            return allEntries.filter((e) => e.type === 'site' && !linked.has(String(e.id)));
+          }
+
+          function renderPending() {
+            const pending = pendingEntries();
+            const card = $('pending-card');
+            const tbody = $('p-pending-tbody');
+            $('p-pending-count').textContent = pending.length;
+            if (!pending.length) {
+              card.style.display = 'none';
+              tbody.innerHTML = '';
+              return;
+            }
+            card.style.display = '';
+            tbody.innerHTML = pending.map((e) => `
+            <tr>
+            <td>${esc(e.date)}</td>
+            <td>${esc(e.client)}</td>
+            <td class="wrap-cell">${esc(e.desc)}</td>
+            <td class="row-actions"><button class="btn-link" onclick="window.fillFromPylontechEntry('${e.id}')">Fill in Pylontech info</button></td>
+            </tr>
+            `).join('');
+          }
+
+          function render() {
+            const q = ($('p-search') && $('p-search').value || '').trim();
+            const filtered = visits.filter((v) => matchesFilter(v, q));
 
   $('p-stat-count').textContent = visits.length;
-    $('p-stat-clients').textContent = new Set(visits.map((v) => v.client).filter(Boolean)).size;
-    $('p-stat-stations').textContent = new Set(visits.map((v) => v.stationGess).filter(Boolean)).size;
-
-  const tbody = $('p-tbody');
-    if (!filtered.length) {
-      tbody.innerHTML = '';
-      $('p-empty').style.display = '';
-    } else {
-      $('p-empty').style.display = 'none';
-      tbody.innerHTML = filtered.map((v) => `
-      <tr>
-      <td>${esc(v.date)}</td>
-      <td>${esc(v.client)}</td>
-      <td>${esc(v.snFaultyProduct)}</td>
-      <td>${esc(v.productModel)}</td>
-      <td class="wrap-cell">${esc(v.errorDescription)}</td>
-      <td class="wrap-cell">${esc(v.repairDescription)}</td>
-      <td>${esc(v.functionalTest)}</td>
-      <td>${esc(v.pyWarranty)}</td>
-      <td>${esc(v.maintenanceMethod)}</td>
-      <td>${esc(v.snNewProduct)}</td>
-      <td>${esc(v.rma)}</td>
-      <td>${esc(v.stationGess)}</td>
-      <td>${esc(v.systemInstalledGess)}</td>
-      <td>${esc(v.gessCommissioningDate)}</td>
-      <td class="wrap-cell">${esc(v.unitIdsGess)}</td>
-      <td>${esc(v.visitType)}</td>
-      <td>${v.sourceEntryId ? '<span class="badge">From tracker</span>' : '<span class="badge badge-manual">Manual</span>'}</td>
-      <td class="row-actions">
-      <button class="btn-link" onclick="window.editPylontechVisit('${v.id}')">Edit</button>
-      <button class="btn-danger" onclick="window.deletePylontechVisit('${v.id}')">&times;</button>
-      </td>
-      </tr>
-      `).join('');
-    }
-  }
+            $('p-stat-clients').textContent = new Set(visits.map((v) => v.client).filter(Boolean)).size;
+            $('p-stat-stations').textContent = new Set(visits.map((v) => v.stationGess).filter(Boolean)).size;
+            const tbody = $('p-tbody');
+            if (!filtered.length) {
+              tbody.innerHTML = '';
+              $('p-empty').style.display = '';
+            } else {
+              $('p-empty').style.display = 'none';
+              tbody.innerHTML = filtered.map((v) => `
+              <tr>
+              <td>${esc(v.date)}</td>
+              <td>${esc(v.client)}</td>
+              <td>${esc(v.snFaultyProduct)}</td>
+              <td>${esc(v.productModel)}</td>
+              <td class="wrap-cell">${esc(v.errorDescription)}</td>
+              <td class="wrap-cell">${esc(v.repairDescription)}</td>
+              <td>${esc(v.functionalTest)}</td>
+              <td>${esc(v.pyWarranty)}</td>
+              <td>${esc(v.maintenanceMethod)}</td>
+              <td>${esc(v.snNewProduct)}</td>
+              <td>${esc(v.rma)}</td>
+              <td>${esc(v.stationGess)}</td>
+              <td>${esc(v.systemInstalledGess)}</td>
+              <td>${esc(v.gessCommissioningDate)}</td>
+              <td class="wrap-cell">${esc(v.unitIdsGess)}</td>
+              <td>${esc(v.visitType)}</td>
+              <td>${v.sourceEntryId ? '<span class="badge">From tracker</span>' : '<span class="badge badge-manual">Manual</span>'}</td>
+              <td class="row-actions">
+              <button class="btn-link" onclick="window.editPylontechVisit('${v.id}')">Edit</button>
+              <button class="btn-danger" onclick="window.deletePylontechVisit('${v.id}')">&times;</button>
+              </td>
+              </tr>
+              `).join('');
+            }
+            renderPending();
+          }
 
           function downloadFile(filename, content, mime) {
             const blob = new Blob([content], { type: mime });
@@ -366,6 +455,7 @@ useEffect(() => {
             if (!dataLoaded) return;
             const payload = readForm();
             if (!payload.date) { setStatus('Please pick a date', true); return; }
+            if (!editingId && linkingEntryId) payload.sourceEntryId = linkingEntryId;
             $('p-add-btn').disabled = true;
             try {
               if (editingId) {
@@ -385,18 +475,20 @@ useEffect(() => {
             }
             $('p-add-btn').disabled = false;
           });
-
-          $('p-cancel-edit-btn').addEventListener('click', () => {
-            resetForm();
-          });
+  $('p-cancel-edit-btn').addEventListener('click', () => {
+    resetForm();
+  });
   (async function init() {
     $('loading-banner').style.display = '';
     $('p-add-btn').disabled = true;
     try {
-      visits = await apiList();
+      const [v, e] = await Promise.all([apiList(), apiEntriesList().catch(() => [])]);
+      visits = v;
+      allEntries = e;
     } catch (e) {
       setStatus('Could not load saved visits — check your connection', true);
       visits = [];
+      allEntries = [];
     }
     dataLoaded = true;
     $('loading-banner').style.display = 'none';
@@ -408,6 +500,7 @@ useEffect(() => {
           return () => {
             delete window.editPylontechVisit;
             delete window.deletePylontechVisit;
+            delete window.fillFromPylontechEntry;
           };
 }, []);
 
@@ -432,8 +525,10 @@ return (
   .nav-link { color: var(--accent); text-decoration: none; font-size: 14px; font-weight: 600; }
   .nav-link:hover { text-decoration: underline; }
   .nav-title { font-size: 22px; font-weight: 700; }
+  .nav-title2 { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
   .sub { color: var(--muted); font-size: 14px; margin: 6px 0 20px; }
   .loading-banner { background: #fff3cd; border: 1px solid #ffe69c; color: #7a5c00; padding: 8px 12px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; }
+  .linking-banner { background: #e7f2ec; border: 1px solid #cfe6da; color: #1d4a33; padding: 8px 12px; border-radius: 8px; margin-top: 12px; font-size: 12.5px; }
   .card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 18px; }
   .grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 16px; }
   .field { display: flex; flex-direction: column; gap: 4px; }
@@ -444,6 +539,7 @@ return (
   border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 14px;
   font-family: inherit; width: 100%; background: #fff; color: #1c1c1c;
   }
+  input[readonly] { background: #f3f3f1; color: #555; }
   textarea { resize: vertical; }
   .top-actions { display: flex; gap: 8px; margin-top: 14px; }
   button {
@@ -463,6 +559,7 @@ return (
   .search-box { max-width: 260px; }
   .table-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
   table { border-collapse: collapse; width: 100%; font-size: 12.5px; min-width: 1600px; }
+  #p-pending-table { min-width: 0; }
   thead th {
   text-align: left; background: var(--accent-soft); color: var(--accent); padding: 8px 10px;
   position: sticky; top: 0; white-space: nowrap; border-bottom: 1px solid var(--border);
@@ -477,6 +574,7 @@ return (
   .btn-danger:hover { text-decoration: underline; }
   .badge { background: var(--accent-soft); color: var(--accent); padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
   .badge-manual { background: #f0f0f0; color: #555; }
+  .badge-pending { background: #fde8d2; color: #8a4b00; }
   .empty { text-align: center; color: var(--muted); padding: 30px 0; font-size: 14px; }
   .export-row { display: flex; justify-content: flex-end; margin-top: 14px; }
   .export-row button { background: var(--accent-soft); color: var(--accent); }
