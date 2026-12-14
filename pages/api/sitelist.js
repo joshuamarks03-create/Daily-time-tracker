@@ -11,7 +11,7 @@ export default async function handler(req, res) {
       return res.status(200).json(cache.data);
     }
     const email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
-    const key = (process.env.GOOGLE_PRIVATE_KEY || '').replace(/\\n/g, '\n');
+    const key = (process.env.GOOGLE_PRIVATE_KEY || process.env.private_key || '').replace(/\\n/g, '\n');
     if (!email || !key) throw new Error('Google service account not configured');
     const client = new JWT({ email, key, scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'] });
     const token = await client.authorize();
